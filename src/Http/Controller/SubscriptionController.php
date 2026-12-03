@@ -2,11 +2,11 @@
 
 namespace SupportPal\Pollcast\Http\Controller;
 
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
-use Illuminate\Support\LazyCollection;
 use SupportPal\Pollcast\Broadcasting\Socket;
 use SupportPal\Pollcast\Http\Request\ReceiveRequest;
 use SupportPal\Pollcast\Model\Member;
@@ -14,7 +14,8 @@ use SupportPal\Pollcast\Model\Message;
 
 class SubscriptionController
 {
-    private int $messagesFound = 0;
+    /** The most messages sent in one poll, so a client with an old time isn't sent the whole backlog at once. */
+    private const MAX_MESSAGES = 10;
 
     public function __construct(private readonly Socket $socket)
     {
@@ -39,15 +40,24 @@ class SubscriptionController
             ->whereIn('id', $members->pluck('id'))
             ->update(['updated_at' => $time]);
 
+        $responseTime = $time->toDateTimeString('microsecond');
         $messages = new Collection;
         $channels = $this->getAuthorisedChannels();
         if ($channels->count() > 0) {
             $messages = $this->getMessagesForRequest($time, $members, $request, $channels);
+
+            // The client polls next from the time we return, so if there are more messages than we
+            // can send, resume from the first one left out rather than skipping past it.
+            $next = $messages->get(self::MAX_MESSAGES);
+            if ($next !== null) {
+                $messages = $messages->take(self::MAX_MESSAGES);
+                $responseTime = $next->created_at->format('Y-m-d H:i:s.u');
+            }
         }
 
         return new JsonResponse([
             'status' => 'success',
-            'time'   => $time->toDateTimeString('microsecond'),
+            'time'   => $responseTime,
             'events' => $messages
         ]);
     }
@@ -66,14 +76,14 @@ class SubscriptionController
     /**
      * @param Collection<int, Member> $members
      * @param Collection<string, string> $channels
-     * @return LazyCollection<int, Message>
+     * @return EloquentCollection<int, Message>
      */
     protected function getMessagesForRequest(
         Carbon $time,
         Collection $members,
         Request $request,
         Collection $channels
-    ): LazyCollection {
+    ): EloquentCollection {
         return Message::query()
             ->with('channel')
             ->where('created_at', '>=', $request->input('time'))
@@ -104,17 +114,8 @@ class SubscriptionController
                 });
             })
             ->orderBy('created_at')
-            ->lazy(100)
-            ->filter(function () {
-                if ($this->messagesFound >= 10) {
-                    return false;
-                }
-
-                $this->messagesFound++;
-
-                return true;
-            })
-            // Keep the keys sequential so the response is a JSON array with messages filtered out.
-            ->values();
+            // One more than we send, to know whether any are left for the next poll.
+            ->limit(self::MAX_MESSAGES + 1)
+            ->get();
     }
 }

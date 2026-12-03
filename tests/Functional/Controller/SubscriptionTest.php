@@ -104,8 +104,10 @@ class SubscriptionTest extends TestCase
         $event = 'test-event';
         $messages = Message::factory()
             ->count(15)
-            ->create(['channel_id' => $channel->id, 'event' => $event, 'created_at' => '2021-06-01 11:59:56']);
+            ->sequence(fn ($sequence) => ['created_at' => vsprintf('2021-06-01 11:59:56.%06d', [$sequence->index + 1])])
+            ->create(['channel_id' => $channel->id, 'event' => $event]);
 
+        // The next poll starts from the first message left out, so it isn't skipped.
         $this->postAjax(route('supportpal.pollcast.receive'), [
             'channels' => [$channel->name => [$event]],
             'time'     => '2021-06-01 11:59:55',
@@ -113,7 +115,7 @@ class SubscriptionTest extends TestCase
             ->assertStatus(200)
             ->assertJson([
                 'status' => 'success',
-                'time'   => Carbon::now()->toDateTimeString('microsecond'),
+                'time'   => '2021-06-01 11:59:56.000011',
                 'events' => $messages->load('channel')->take(10)->toArray(),
             ]);
     }
