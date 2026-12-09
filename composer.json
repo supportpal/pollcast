@@ -24,7 +24,7 @@
         "phpstan/phpstan-mockery": "2.0.0",
         "phpunit/phpunit": "^12.2",
         "rregeer/phpunit-coverage-check": "^0.3.1",
-        "supportpal/coding-standard": "0.4.5"
+        "supportpal/coding-standard": "0.4.6"
     },
     "autoload": {
         "psr-4": {
